@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 import pandas as pd
 import altair as alt
-from polygon import RESTClient
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -15,33 +15,56 @@ logger = logging.getLogger(__name__)
 
 class SolanaGrapher:
     def __init__(self, api_key):
-        self.client = RESTClient(api_key=api_key)
+        self.api_key = api_key
+        self.base_url = "https://api.polygon.io"
 
     def fetch_data(self, ticker, start_date, end_date, multiplier=1, timespan='day'):
         """
-        Fetch historical data from Polygon.io
+        Fetch historical data from Polygon.io using REST API directly
         """
         logger.info(f"Fetching data for {ticker} from {start_date} to {end_date}")
-        aggregates_list = []
+        
+        url = f"{self.base_url}/v2/aggs/ticker/{ticker}/range/{multiplier}/{timespan}/{start_date}/{end_date}"
+        params = {
+            "adjusted": "true",
+            "sort": "asc",
+            "limit": 50000,
+            "apiKey": self.api_key
+        }
+        
         try:
-            for a in self.client.list_aggs(
-                ticker=ticker,
-                multiplier=multiplier,
-                timespan=timespan,
-                from_=start_date,
-                to=end_date,
-                limit=50000
-            ):
-                aggregates_list.append(a.__dict__)
+            response = requests.get(url, params=params)
+            response.raise_for_status()
+            data = response.json()
         except Exception as e:
             logger.error(f"Error fetching data: {e}")
             return pd.DataFrame()
+            
+        if "results" not in data:
+            logger.warning(f"No results found in response: {data.get('status', 'Unknown status')}")
+            return pd.DataFrame()
+            
+        aggregates_list = data["results"]
         
         if not aggregates_list:
             logger.warning("No data fetched.")
             return pd.DataFrame()
             
         df = pd.DataFrame(aggregates_list)
+        
+        # Map Polygon short keys to readable names
+        column_map = {
+            't': 'timestamp',
+            'c': 'close',
+            'o': 'open',
+            'h': 'high',
+            'l': 'low',
+            'v': 'volume',
+            'vw': 'vwap',
+            'n': 'transactions'
+        }
+        df = df.rename(columns=column_map)
+        
         if 'timestamp' in df.columns:
             df['date'] = pd.to_datetime(df['timestamp'], unit='ms')
             df = df.set_index('date').sort_index()
